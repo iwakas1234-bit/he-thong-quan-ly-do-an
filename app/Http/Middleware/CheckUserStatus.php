@@ -1,0 +1,38 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Symfony\Component\HttpFoundation\Response;
+
+class CheckUserStatus
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        if (Auth::check()) {
+            $user = Auth::user();
+
+            // 1. Chặn tài khoản bị khóa
+            if ($user->status === 'blocked') {
+                Auth::logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                return redirect('/dang-nhap')->with('error', 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Quản trị viên.');
+            }
+
+            // 2. Chặn tài khoản Admin nếu đăng nhập từ trang thường hoặc Google mà chưa qua cổng PIN
+            if ($user->role === 'admin' && !session('admin_pin_verified')) {
+                Auth::logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                return redirect()->route('admin.login')->with('error', 'Tài khoản Quản trị viên không được đăng nhập ở trang thường. Vui lòng xác thực mã PIN 6 số tại đây!');
+            }
+        }
+
+        return $next($request);
+    }
+}
