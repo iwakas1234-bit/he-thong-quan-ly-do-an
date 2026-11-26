@@ -59,11 +59,14 @@ Route::prefix('admin')->name('admin.')->group(function () {
 
     Route::middleware('auth')->post('/pin/update', [AdminAuthController::class, 'updatePin'])->name('pin.update');
 });
-// 5. Khu vực Quản trị viên (Admin)
+// 5. Khu vực Quản trị viên (Chỉ Head Admin mới qua được permission:admin.roles)
 Route::middleware(['auth', 'permission:admin.roles'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/roles', [RoleController::class, 'index'])->name('roles.index');
     Route::post('/roles', [RoleController::class, 'store'])->name('roles.store');
     Route::put('/roles/{role}', [RoleController::class, 'update'])->name('roles.update');
+    Route::patch('/roles/{role}/toggle-status', [RoleController::class, 'toggleStatus'])->name('roles.toggle-status');
+    Route::post('/roles/{role}/migrate-and-action', [RoleController::class, 'migrateAndAction'])->name('roles.migrate-action');
+    Route::patch('/roles/{id}/restore', [RoleController::class, 'restore'])->name('roles.restore');
     Route::delete('/roles/{role}', [RoleController::class, 'destroy'])->name('roles.destroy');
 });
 // 6. Quản lý Người dùng & Nhập Excel (Admin)
@@ -78,6 +81,8 @@ Route::middleware(['auth', 'permission:admin.users'])->prefix('admin')->name('ad
     Route::post('/users/import', [UserController::class, 'importExcel'])->name('users.import');
     Route::get('/users/export-imported', [UserController::class, 'exportImported'])->name('users.export-imported');
     Route::get('/users/export', [UserController::class, 'exportUsers'])->name('users.export');
+    Route::patch('/users/{id}/restore', [UserController::class, 'restore'])->name('users.restore');
+    Route::post('/users/bulk-action', [UserController::class, 'bulkAction'])->name('users.bulk-action');
 });
 // 7. Quản lý Danh mục & Đợt đồ án (Admin)
 Route::middleware(['auth', 'permission:admin.categories'])->prefix('admin')->name('admin.')->group(function () {
@@ -105,6 +110,7 @@ Route::middleware(['auth', 'permission:topics.manage'])->prefix('lecturer')->nam
     Route::post('/topics', [TopicController::class, 'store'])->name('topics.store');
     Route::put('/topics/{topic}', [TopicController::class, 'update'])->name('topics.update');
     Route::patch('/topics/{topic}/submit', [TopicController::class, 'submitForApproval'])->name('topics.submit');
+    Route::patch('/topics/{topic}/cancel', [TopicController::class, 'cancel'])->name('topics.cancel'); // <-- THÊM DÒNG NÀY
     Route::delete('/topics/{topic}', [TopicController::class, 'destroy'])->name('topics.destroy');
 });
 
@@ -119,11 +125,13 @@ Route::middleware(['auth', 'permission:topics.approve'])->prefix('department')->
 Route::get('/topics/{topic}/download', [TopicController::class, 'downloadAttachment'])
     ->middleware('auth')
     ->name('topics.download');
-    // 9. Giảng viên duyệt sinh viên đăng ký đề tài
+   // 9. Giảng viên duyệt sinh viên đăng ký đề tài
 Route::middleware(['auth', 'permission:topics.manage'])->prefix('lecturer')->name('lecturer.')->group(function () {
     Route::get('/registrations', [RegistrationApprovalController::class, 'index'])->name('registrations.index');
     Route::patch('/registrations/{registration}/approve', [RegistrationApprovalController::class, 'approve'])->name('registrations.approve');
     Route::patch('/registrations/{registration}/reject', [RegistrationApprovalController::class, 'reject'])->name('registrations.reject');
+    Route::patch('/leave-requests/{leaveRequest}/approve', [RegistrationApprovalController::class, 'approveLeaveRequest'])->name('leave-requests.approve'); // <-- THÊM DÒNG NÀY
+    Route::patch('/leave-requests/{leaveRequest}/reject', [RegistrationApprovalController::class, 'rejectLeaveRequest'])->name('leave-requests.reject');   // <-- THÊM DÒNG NÀY
 });
 
 // 10. Sinh viên xem danh sách đề tài đã duyệt & đăng ký thực hiện
@@ -142,6 +150,7 @@ Route::get('/progress-reports/{report}/download', [ProgressController::class, 'd
 Route::middleware(['auth', 'permission:progress.student'])->prefix('student')->name('student.')->group(function () {
     Route::get('/progress', [ProgressController::class, 'index'])->name('progress.index');
     Route::post('/progress', [ProgressController::class, 'store'])->name('progress.store');
+    Route::post('/progress/leave-request', [ProgressController::class, 'requestLeaveOrCancel'])->name('progress.leave-request'); // <-- THÊM DÒNG NÀY
     Route::delete('/progress/{report}', [ProgressController::class, 'destroy'])->name('progress.destroy');
 });
 

@@ -410,14 +410,20 @@
 
                 <div class="vr text-muted opacity-25 d-none d-md-block" style="height: 28px;"></div>
 
-                <!-- 2. AVATAR + TÊN & VAI TRÒ -->
+            <!-- 2. AVATAR + TÊN & VAI TRÒ -->
                 <div class="d-flex align-items-center gap-2">
                     <div class="user-avatar-circle" title="{{ Auth::user()->name }}">{{ $avatarInitial }}</div>
                     <div class="text-end lh-sm d-none d-md-block">
                         <div class="fw-bold text-dark small">{{ Auth::user()->name }}</div>
-                        <span class="badge bg-primary-subtle text-primary border border-primary-subtle mt-1" style="font-size: 0.68rem;">
-                            {{ Auth::user()->roleInfo->name ?? Auth::user()->role }}
-                        </span>
+                        @if(Auth::user()->is_head_admin)
+                            <span class="badge bg-warning text-dark border border-warning-subtle mt-1" style="font-size: 0.68rem;">
+                                <i class="fa-solid fa-crown text-danger me-1"></i>Quản trị viên chính
+                            </span>
+                        @else
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle mt-1" style="font-size: 0.68rem;">
+                                {{ Auth::user()->roleInfo->name ?? Auth::user()->role }}
+                            </span>
+                        @endif
                     </div>
                 </div>
 

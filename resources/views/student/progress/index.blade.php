@@ -40,6 +40,31 @@
         </div>
     @endif
 
+    <!-- HIỂN THỊ TRẠNG THÁI YÊU CẦU RỜI NHÓM / HỦY ĐỒ ÁN CỦA SINH VIÊN (NẾU CÓ) -->
+    @if($registration->leaveRequests->count() > 0)
+        <div class="mb-3">
+            @foreach($registration->leaveRequests as $lr)
+                @if($lr->status === 'pending')
+                    <div class="alert alert-warning border-warning small py-2 mb-2 d-flex justify-content-between align-items-center">
+                        <div>
+                            <i class="fa-solid fa-hourglass-half me-1"></i>
+                            <strong>{{ $lr->user->name }}</strong> đã gửi yêu cầu
+                            <strong>{{ $lr->type === 'cancel_project' ? 'HỦY ĐỀ TÀI' : 'RỜI NHÓM' }}</strong>
+                            ({{ $lr->created_at->format('H:i d/m/Y') }}) — Đang chờ Giảng viên hướng dẫn xét duyệt.
+                        </div>
+                        <span class="badge bg-warning text-dark">Chờ duyệt</span>
+                    </div>
+                @elseif($lr->status === 'rejected' && $lr->user_id === Auth::id())
+                    <div class="alert alert-danger small py-2 mb-2">
+                        <i class="fa-solid fa-circle-xmark me-1"></i>
+                        Yêu cầu {{ $lr->type === 'cancel_project' ? 'hủy đề tài' : 'rời nhóm' }} của bạn đã bị Giảng viên từ chối.
+                        @if($lr->lecturer_note) <strong>Phản hồi:</strong> {{ $lr->lecturer_note }} @endif
+                    </div>
+                @endif
+            @endforeach
+        </div>
+    @endif
+
     <!-- 1. THÔNG TIN NHÓM & ĐỀ TÀI CHÍNH THỨC -->
     <div class="card border-0 shadow-sm mb-4 border-start border-4 border-primary">
         <div class="card-body">
@@ -96,6 +121,10 @@
                                     <i class="fa-solid fa-download me-1"></i> Tải tài liệu gốc của GVHD
                                 </a>
                             @endif
+                            <button type="button" class="btn btn-outline-danger btn-sm"
+                                    data-bs-toggle="modal" data-bs-target="#leaveOrCancelModal">
+                                <i class="fa-solid fa-person-walking-arrow-right me-1"></i> Xin rời nhóm / Hủy đồ án
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -308,6 +337,59 @@
                     <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Hủy</button>
                     <button type="submit" class="btn btn-primary btn-sm fw-semibold">
                         <i class="fa-solid fa-paper-plane me-1"></i> Gửi báo cáo cho GVHD
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL XIN RỜI NHÓM / HỦY ĐỒ ÁN -->
+    <div class="modal fade" id="leaveOrCancelModal" tabindex="-1">
+        <div class="modal-dialog">
+            <form action="{{ route('student.progress.leave-request') }}" method="POST" class="modal-content bg-white shadow">
+                @csrf
+                <div class="modal-header bg-danger text-white">
+                    <h6 class="modal-title fw-bold">
+                        <i class="fa-solid fa-person-walking-arrow-right me-1"></i> Gửi yêu cầu rời nhóm / hủy đồ án
+                    </h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-warning small">
+                        Yêu cầu của bạn sẽ được gửi đến <strong>Giảng viên hướng dẫn</strong> xét duyệt. Trong thời gian chờ duyệt, bạn vẫn thuộc nhóm hiện tại.
+                    </div>
+
+                    @php
+                        $memberCount = $registration->acceptedMembers->count();
+                        $isLeader = ($registration->leader_id === Auth::id());
+                    @endphp
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Hình thức yêu cầu <span class="text-danger">*</span></label>
+                        @if($memberCount <= 1)
+                            <input type="hidden" name="type" value="cancel_project">
+                            <input type="text" class="form-control form-control-sm bg-light fw-semibold text-danger"
+                                   value="Xin hủy thực hiện đề tài (Làm cá nhân)" readonly>
+                        @else
+                            <select name="type" class="form-select form-select-sm" required>
+                                <option value="leave_group">Chỉ riêng tôi xin rời khỏi nhóm (Các bạn còn lại vẫn tiếp tục)</option>
+                                @if($isLeader)
+                                    <option value="cancel_project">Nhóm trưởng xin hủy toàn bộ đề tài của cả nhóm</option>
+                                @endif
+                            </select>
+                        @endif
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Lý do chi tiết <span class="text-danger">*</span></label>
+                        <textarea name="reason" rows="3" class="form-control form-control-sm"
+                                  placeholder="Nêu rõ lý do xin rời nhóm hoặc hủy đồ án để giảng viên xem xét..." required></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Đóng</button>
+                    <button type="submit" class="btn btn-danger btn-sm fw-semibold">
+                        <i class="fa-solid fa-paper-plane me-1"></i> Gửi yêu cầu cho GVHD
                     </button>
                 </div>
             </form>

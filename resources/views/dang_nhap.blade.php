@@ -86,11 +86,16 @@
             border-radius: 10px;
             transition: all 0.2s;
         }
-        .btn-ctut:hover {
+        .btn-ctut:hover:not(:disabled) {
             background-color: #163b69;
             border-color: #163b69;
             color: #fff;
             transform: translateY(-1px);
+        }
+        .btn-ctut:disabled {
+            background-color: #64748b;
+            border-color: #64748b;
+            cursor: not-allowed;
         }
         .btn-google {
             border: 1px solid #cbd5e1;
@@ -209,49 +214,65 @@
                     </div>
                 @endif
 
-                @if($errors->any())
+                @if(session('lockout_seconds'))
+                    <div class="alert alert-warning small py-2" id="lockoutAlert">
+                        <i class="fa-solid fa-clock me-1"></i> Bạn đã nhập sai quá 10 lần. Vui lòng thử lại sau
+                        <strong id="countdownTimer">{{ session('lockout_seconds') }}</strong> giây.
+                    </div>
+                @elseif($errors->has('auth'))
                     <div class="alert alert-danger small py-2">
-                        <i class="fa-solid fa-circle-exclamation me-1"></i> {{ $errors->first() }}
+                        <i class="fa-solid fa-circle-exclamation me-1"></i> {{ $errors->first('auth') }}
                     </div>
                 @endif
 
-                <form action="{{ url('/dang-nhap') }}" method="POST">
+                {{-- novalidate giúp tắt bong bóng ! mặc định của trình duyệt và hiện lỗi trực tiếp dưới ô nhập --}}
+                <form action="{{ url('/dang-nhap') }}" method="POST" novalidate>
                     @csrf
                     <div class="mb-3">
                         <label class="form-label small fw-semibold text-secondary">Địa chỉ Email</label>
-                        <div class="input-group">
+                        <div class="input-group has-validation">
                             <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-envelope"></i></span>
-                            <input type="email" name="email" class="form-control" value="{{ old('email') }}"
-                                   placeholder="vd: mssv@student.ctuet.edu.vn" required autofocus>
+                            <input type="text" name="email"
+                                   class="form-control @error('email') is-invalid @enderror"
+                                   value="{{ old('email') }}"
+                                   placeholder="vd: mssv@student.ctuet.edu.vn" autofocus>
+                            @error('email')
+                                <div class="invalid-feedback">
+                                    {{ $message }}
+                                </div>
+                            @enderror
                         </div>
                     </div>
 
-                    <div class="mb-3">
+                    <div class="mb-4">
                         <div class="d-flex justify-content-between align-items-center">
                             <label class="form-label small fw-semibold text-secondary mb-1">Mật khẩu</label>
                             <a href="{{ route('password.forgot') }}" class="small text-decoration-none fw-semibold text-primary">
                                 Quên mật khẩu?
                             </a>
                         </div>
-                        <div class="input-group">
+                        <div class="input-group has-validation">
                             <span class="input-group-text bg-light text-muted"><i class="fa-solid fa-lock"></i></span>
-                            <input type="password" name="password" id="passwordInput" class="form-control"
-                                   placeholder="Nhập mật khẩu của bạn" required>
+                            <input type="password" name="password" id="passwordInput"
+                                   class="form-control @error('password') is-invalid @enderror"
+                                   placeholder="Nhập mật khẩu của bạn">
                             <button class="btn btn-outline-secondary" type="button" id="togglePassword" title="Hiện/ẩn mật khẩu">
                                 <i class="fa-solid fa-eye"></i>
                             </button>
+                            @error('password')
+                                <div class="invalid-feedback">
+                                    {{ $message }}
+                                </div>
+                            @enderror
                         </div>
                     </div>
 
-                    <div class="form-check mb-4">
-                        <input class="form-check-input" type="checkbox" name="remember" id="rememberCheck">
-                        <label class="form-check-label small text-muted" for="rememberCheck">
-                            Ghi nhớ phiên đăng nhập
-                        </label>
-                    </div>
-
-                    <button type="submit" class="btn btn-ctut w-100">
-                        <i class="fa-solid fa-right-to-bracket me-1"></i> Đăng nhập
+                    <button type="submit" id="submitBtn" class="btn btn-ctut w-100"
+                            {{ session('lockout_seconds') ? 'disabled' : '' }}>
+                        <i class="fa-solid fa-right-to-bracket me-1"></i>
+                        <span id="submitBtnText">
+                            {{ session('lockout_seconds') ? 'Tạm khóa (' . session('lockout_seconds') . 's)' : 'Đăng nhập' }}
+                        </span>
                     </button>
                 </form>
 
@@ -273,6 +294,7 @@
 </div>
 
 <script>
+    // Ẩn / hiện mật khẩu
     document.getElementById('togglePassword').addEventListener('click', function () {
         const input = document.getElementById('passwordInput');
         const icon = this.querySelector('i');
@@ -284,6 +306,33 @@
             icon.classList.replace('fa-eye-slash', 'fa-eye');
         }
     });
+
+    // Bộ đếm ngược mở khóa tự động sau 10 giây
+    @if(session('lockout_seconds'))
+    (function () {
+        let seconds = {{ (int) session('lockout_seconds') }};
+        const timerEl = document.getElementById('countdownTimer');
+        const alertEl = document.getElementById('lockoutAlert');
+        const submitBtn = document.getElementById('submitBtn');
+        const submitBtnText = document.getElementById('submitBtnText');
+
+        const interval = setInterval(function () {
+            seconds--;
+            if (seconds > 0) {
+                if (timerEl) timerEl.textContent = seconds;
+                if (submitBtnText) submitBtnText.textContent = 'Tạm khóa (' + seconds + 's)';
+            } else {
+                clearInterval(interval);
+                if (submitBtn) submitBtn.disabled = false;
+                if (submitBtnText) submitBtnText.textContent = 'Đăng nhập';
+                if (alertEl) {
+                    alertEl.classList.replace('alert-warning', 'alert-info');
+                    alertEl.innerHTML = '<i class="fa-solid fa-unlock me-1"></i> Hết thời gian tạm khóa. Bạn có thể đăng nhập lại ngay bây giờ.';
+                }
+            }
+        }, 1000);
+    })();
+    @endif
 </script>
 </body>
 </html>

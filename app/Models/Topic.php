@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Topic extends Model
 {
-    protected $fillable = [
+   protected $fillable = [
         'code',
         'title',
         'description',
@@ -23,10 +23,13 @@ class Topic extends Model
         'approved_by',
         'approved_at',
         'reject_reason',
+        'cancel_reason',
+        'cancelled_at',
     ];
 
     protected $casts = [
         'approved_at' => 'datetime',
+        'cancelled_at' => 'datetime',
     ];
 
     public function period()

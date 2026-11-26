@@ -48,8 +48,8 @@
     <div class="col-6 col-md-3">
         <div class="card border-0 shadow-sm border-start border-4 border-danger">
             <div class="card-body py-3">
-                <div class="small text-muted fw-semibold">Cần chỉnh sửa lại</div>
-                <div class="fs-4 fw-bold text-danger mt-1">{{ $stats['rejected'] }}</div>
+                <div class="small text-muted fw-semibold">Cần sửa / Đã hủy</div>
+                <div class="fs-4 fw-bold text-danger mt-1">{{ $stats['rejected'] + ($stats['cancelled'] ?? 0) }}</div>
             </div>
         </div>
     </div>
@@ -88,6 +88,7 @@
                             <option value="pending" {{ request('status') == 'pending' ? 'selected' : '' }}>Chờ duyệt</option>
                             <option value="approved" {{ request('status') == 'approved' ? 'selected' : '' }}>Đã duyệt</option>
                             <option value="rejected" {{ request('status') == 'rejected' ? 'selected' : '' }}>Từ chối / Sửa lại</option>
+                            <option value="cancelled" {{ request('status') == 'cancelled' ? 'selected' : '' }}>Đã hủy</option>
                         </select>
                     </div>
                     <div class="col-md-1">
@@ -146,6 +147,12 @@
                                         <strong><i class="fa-solid fa-comment-dots me-1"></i>Góp ý từ Bộ môn:</strong> {{ $t->reject_reason }}
                                     </div>
                                 @endif
+
+                                @if($t->status === 'cancelled' && $t->cancel_reason)
+                                    <div class="alert alert-secondary py-1 px-2 mt-1 mb-0 small">
+                                        <strong><i class="fa-solid fa-ban me-1"></i>Lý do hủy đề tài:</strong> {{ $t->cancel_reason }}
+                                    </div>
+                                @endif
                             </td>
                             <td class="small">{{ $t->period->name ?? '---' }}</td>
                             <td class="text-center">
@@ -164,6 +171,10 @@
                                     <span class="badge bg-danger-subtle text-danger border border-danger-subtle">
                                         <i class="fa-solid fa-rotate-left me-1"></i> Cần chỉnh sửa
                                     </span>
+                                @elseif($t->status === 'cancelled')
+                                    <span class="badge bg-dark-subtle text-dark border">
+                                        <i class="fa-solid fa-ban me-1"></i> Đã hủy
+                                    </span>
                                 @else
                                     <span class="badge bg-secondary-subtle text-secondary border">Bản nháp</span>
                                 @endif
@@ -175,7 +186,12 @@
                                         <i class="fa-solid fa-eye"></i>
                                     </button>
 
-                                    @if($t->status !== 'approved')
+                                    @if($t->status === 'approved')
+                                        <button type="button" class="btn btn-outline-danger" title="Hủy đề tài này"
+                                                data-bs-toggle="modal" data-bs-target="#cancelTopicModal{{ $t->id }}">
+                                            <i class="fa-solid fa-ban"></i>
+                                        </button>
+                                    @elseif($t->status !== 'cancelled')
                                         @if($t->status === 'draft')
                                             <form action="{{ route('lecturer.topics.submit', $t) }}" method="POST" class="d-inline">
                                                 @csrf
@@ -220,7 +236,7 @@
     @endif
 </div>
 
-<!-- MODAL XEM CHI TIẾT & SỬA ĐỀ TÀI -->
+<!-- MODAL XEM CHI TIẾT, HỦY & SỬA ĐỀ TÀI -->
 @foreach($topics as $t)
     <!-- Modal Xem chi tiết -->
     <div class="modal fade" id="viewTopicModal{{ $t->id }}" tabindex="-1">
@@ -268,8 +284,39 @@
         </div>
     </div>
 
+    <!-- Modal Hủy đề tài đã duyệt -->
+    @if($t->status === 'approved')
+        <div class="modal fade" id="cancelTopicModal{{ $t->id }}" tabindex="-1">
+            <div class="modal-dialog">
+                <form action="{{ route('lecturer.topics.cancel', $t) }}" method="POST" class="modal-content bg-white shadow">
+                    @csrf
+                    @method('PATCH')
+                    <div class="modal-header bg-danger text-white">
+                        <h6 class="modal-title fw-bold">
+                            <i class="fa-solid fa-triangle-exclamation me-1"></i> Hủy đề tài [{{ $t->code }}]
+                        </h6>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert alert-warning small">
+                            <strong>Lưu ý quan trọng:</strong> Nếu đề tài này đã có sinh viên đăng ký hoặc đang thực hiện, hệ thống sẽ tự động hủy lượt đăng ký của nhóm sinh viên đó để các em có thể đăng ký đề tài khác.
+                        </div>
+                        <p class="small fw-semibold text-dark mb-2">Đề tài: {{ $t->title }}</p>
+                        <label class="form-label small fw-semibold">Lý do hủy đề tài <span class="text-danger">*</span></label>
+                        <textarea name="cancel_reason" rows="3" class="form-control form-control-sm"
+                                  placeholder="VD: Thay đổi định hướng nghiên cứu / Sinh viên xin chuyển sang đề tài khác..." required></textarea>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Đóng</button>
+                        <button type="submit" class="btn btn-danger btn-sm fw-semibold">Xác nhận hủy đề tài</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
     <!-- Modal Chỉnh sửa đề tài -->
-    @if($t->status !== 'approved')
+    @if(!in_array($t->status, ['approved', 'cancelled']))
         <div class="modal fade" id="editTopicModal{{ $t->id }}" tabindex="-1">
             <div class="modal-dialog modal-lg">
                 <form action="{{ route('lecturer.topics.update', $t) }}" method="POST" enctype="multipart/form-data" class="modal-content bg-white shadow">

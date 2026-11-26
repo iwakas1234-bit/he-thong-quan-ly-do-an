@@ -10,6 +10,7 @@ use App\Models\ResearchField;
 use App\Models\Topic;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -49,6 +50,7 @@ class TopicController extends Controller
             'pending' => Topic::where('lecturer_id', $user->id)->where('status', 'pending')->count(),
             'approved' => Topic::where('lecturer_id', $user->id)->where('status', 'approved')->count(),
             'rejected' => Topic::where('lecturer_id', $user->id)->where('status', 'rejected')->count(),
+            'cancelled' => Topic::where('lecturer_id', $user->id)->where('status', 'cancelled')->count(),
         ];
 
         $periods = ProjectPeriod::orderByDesc('id')->get();
@@ -98,7 +100,6 @@ class TopicController extends Controller
             return back()->withInput()->with('error', 'Tài khoản của bạn chưa được gán Bộ môn. Vui lòng chọn Bộ môn tiếp nhận đề tài!');
         }
 
-        // Lưu tệp đính kèm nếu có
         $attachmentPath = null;
         $attachmentName = null;
         if ($request->hasFile('attachment')) {
@@ -107,7 +108,6 @@ class TopicController extends Controller
             $attachmentPath = $file->store('topic_attachments');
         }
 
-        // Sinh mã đề tài tự động VD: DT26-A8F2
         do {
             $code = 'DT' . date('y') . '-' . Str::upper(Str::random(4));
         } while (Topic::where('code', $code)->exists());
@@ -177,7 +177,6 @@ class TopicController extends Controller
         $attachmentPath = $topic->attachment_path;
         $attachmentName = $topic->attachment_name;
 
-        // 1. Nếu giảng viên tick chọn xóa file hiện tại
         if ($request->boolean('remove_attachment')) {
             if ($attachmentPath && Storage::exists($attachmentPath)) {
                 Storage::delete($attachmentPath);
@@ -186,7 +185,6 @@ class TopicController extends Controller
             $attachmentName = null;
         }
 
-        // 2. Nếu giảng viên chọn tải lên file mới -> xóa file cũ (nếu có) và lưu file mới
         if ($request->hasFile('attachment')) {
             if ($attachmentPath && Storage::exists($attachmentPath)) {
                 Storage::delete($attachmentPath);
@@ -254,6 +252,66 @@ class TopicController extends Controller
 
         $topic->delete();
         return back()->with('success', 'Đã xóa đề tài thành công.');
+    }
+
+    // Giảng viên hủy đề tài sau khi đã được duyệt hoặc đã có sinh viên đăng ký
+    public function cancel(Request $request, Topic $topic)
+    {
+        if ($topic->lecturer_id !== Auth::id()) {
+            abort(403);
+        }
+
+        if ($topic->status !== 'approved') {
+            return back()->with('error', 'Chỉ có thể thực hiện hủy đối với đề tài đang ở trạng thái Đã phê duyệt.');
+        }
+
+        $request->validate([
+            'cancel_reason' => 'required|string|max:1000',
+        ], [
+            'cancel_reason.required' => 'Vui lòng nhập lý do hủy đề tài để thông báo cho sinh viên và Bộ môn.',
+        ]);
+
+        // Kiểm tra xem có nhóm nào đã được chấm điểm chưa
+        $hasGrades = $topic->registrations()
+            ->whereHas('grades')
+            ->exists();
+
+        if ($hasGrades) {
+            return back()->with('error', 'Đề tài này đã có dữ liệu chấm điểm, không thể hủy! Vui lòng liên hệ Trưởng Bộ môn nếu cần xử lý.');
+        }
+
+        DB::transaction(function () use ($topic, $request) {
+            $reason = trim($request->cancel_reason);
+
+            // 1. Chuyển trạng thái đề tài sang Đã hủy
+            $topic->update([
+                'status' => 'cancelled',
+                'cancel_reason' => $reason,
+                'cancelled_at' => now(),
+            ]);
+
+            // 2. Hủy các lượt đăng ký đang giữ chỗ (inviting / pending / approved) để giải phóng cho SV đăng ký đề tài khác
+            $activeRegs = $topic->registrations()
+                ->whereIn('status', ['inviting', 'pending', 'approved'])
+                ->get();
+
+            foreach ($activeRegs as $reg) {
+                $reg->update([
+                    'status' => 'cancelled',
+                    'reject_reason' => "Giảng viên đã hủy đề tài [{$topic->code}]. Lý do: {$reason}",
+                    'reviewed_at' => now(),
+                ]);
+
+                // Đóng luôn các yêu cầu rời nhóm đang chờ (nếu có)
+                $reg->leaveRequests()->where('status', 'pending')->update([
+                    'status' => 'approved',
+                    'lecturer_note' => 'Tự động đóng do giảng viên hủy đề tài.',
+                    'reviewed_at' => now(),
+                ]);
+            }
+        });
+
+        return back()->with('success', "Đã hủy đề tài [{$topic->code}] và giải phóng các sinh viên liên quan (nếu có) để đăng ký đề tài khác.");
     }
 
     // Tải file đính kèm của đề tài (dùng chung cho GV, Bộ môn, Admin & SV)

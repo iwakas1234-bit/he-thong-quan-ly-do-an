@@ -31,6 +31,20 @@ class CheckUserStatus
 
                 return redirect()->route('admin.login')->with('error', 'Tài khoản Quản trị viên không được đăng nhập ở trang thường. Vui lòng xác thực mã PIN 6 số tại đây!');
             }
+            // Thêm đoạn kiểm tra số 3 này vào ngay dưới đoạn kiểm tra số 2 trong CheckUserStatus.php:
+if (!$user->is_head_admin) {
+    $activeRoleExists = \App\Models\Role::where('slug', $user->role)
+        ->where('is_active', true)
+        ->exists();
+
+    if (!$activeRoleExists) {
+        Auth::logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect('/dang-nhap')->with('error', 'Vai trò của tài khoản này hiện đang bị vô hiệu hóa. Vui lòng liên hệ Head Admin.');
+    }
+}
         }
 
         return $next($request);

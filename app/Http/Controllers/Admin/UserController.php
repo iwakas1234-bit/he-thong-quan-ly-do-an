@@ -15,10 +15,16 @@ use Illuminate\Validation\Rule;
 
 class UserController extends Controller
 {
-    // Hàm dùng chung bộ lọc cho cả trang danh sách và xuất Excel
     private function buildFilterQuery(Request $request)
     {
         $query = User::with(['roleInfo', 'department', 'major']);
+
+        // Lọc theo trạng thái (bao gồm cả mục Tài khoản đã xóa mềm)
+        if ($request->status === 'deleted') {
+            $query->onlyTrashed();
+        } elseif ($request->filled('status')) {
+            $query->where('status', $request->status);
+        }
 
         if ($request->filled('search')) {
             $kw = trim($request->search);
@@ -46,21 +52,21 @@ class UserController extends Controller
             $query->where('class_name', $request->class_name);
         }
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
-        }
-
         return $query;
     }
 
     public function index(Request $request)
     {
         $users = $this->buildFilterQuery($request)
+            ->orderByDesc('is_head_admin')
             ->latest()
             ->paginate(15)
             ->withQueryString();
 
+        $deletedCount = User::onlyTrashed()->count();
+
         $roles = Role::all();
+        $activeRoles = Role::where('is_active', true)->get();
         $departments = Department::all();
         $majors = Major::all();
         $classes = User::whereNotNull('class_name')
@@ -69,26 +75,43 @@ class UserController extends Controller
             ->orderBy('class_name')
             ->pluck('class_name');
 
-        return view('admin.users.index', compact('users', 'roles', 'departments', 'majors', 'classes'));
+        return view('admin.users.index', compact(
+            'users',
+            'deletedCount',
+            'roles',
+            'activeRoles',
+            'departments',
+            'majors',
+            'classes'
+        ));
     }
 
     public function store(Request $request)
     {
         $data = $request->validate([
-            'code' => 'nullable|string|max:30|unique:users,code',
+            'code' => ['nullable', 'string', 'max:30', Rule::unique('users', 'code')->whereNull('deleted_at')],
             'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255|unique:users,email',
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->whereNull('deleted_at')],
             'phone' => 'nullable|string|max:20',
             'class_name' => 'nullable|string|max:50',
             'academic_rank' => 'nullable|string|max:50',
-            'role' => 'required|exists:roles,slug',
+            'role' => [
+                'required',
+                Rule::exists('roles', 'slug')->where(function ($query) {
+                    $query->where('is_active', true)->whereNull('deleted_at');
+                }),
+            ],
             'department_id' => 'nullable|exists:departments,id',
             'major_id' => 'nullable|exists:majors,id',
             'password' => 'nullable|string|min:6',
         ], [
-            'email.unique' => 'Email này đã tồn tại trong hệ thống.',
-            'code.unique' => 'Mã số SV/GV này đã tồn tại.',
+            'email.unique' => 'Email này đang được sử dụng bởi một tài khoản hoạt động.',
+            'code.unique' => 'Mã số SV/GV này đang được sử dụng.',
+            'role.exists' => 'Vai trò được chọn không tồn tại hoặc đang bị vô hiệu hóa.',
         ]);
+
+        // Giải phóng ràng buộc UNIQUE ở DB nếu có tài khoản cũ đã xóa mềm trùng email hoặc code
+        $this->releaseTrashedUniqueConflicts($data['email'], $data['code'] ?? null);
 
         $plainPassword = $data['password'] ?: '12345678';
 
@@ -112,22 +135,44 @@ class UserController extends Controller
 
     public function update(Request $request, User $user)
     {
+        if ($user->is_head_admin && !Auth::user()->is_head_admin) {
+            return back()->with('error', 'Bạn không có quyền chỉnh sửa tài khoản Quản trị viên chính!');
+        }
+
         $data = $request->validate([
-            'code' => ['nullable', 'string', 'max:30', Rule::unique('users', 'code')->ignore($user->id)],
+            'code' => ['nullable', 'string', 'max:30', Rule::unique('users', 'code')->ignore($user->id)->whereNull('deleted_at')],
             'name' => 'required|string|max:255',
-            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)->whereNull('deleted_at')],
             'phone' => 'nullable|string|max:20',
             'class_name' => 'nullable|string|max:50',
             'academic_rank' => 'nullable|string|max:50',
-            'role' => 'required|exists:roles,slug',
+            'role' => [
+                'required',
+                Rule::exists('roles', 'slug')->where(function ($query) {
+                    $query->where('is_active', true)->whereNull('deleted_at');
+                }),
+            ],
             'department_id' => 'nullable|exists:departments,id',
             'major_id' => 'nullable|exists:majors,id',
             'status' => 'required|in:active,blocked',
+        ], [
+            'role.exists' => 'Vai trò được chọn không hợp lệ hoặc đang bị vô hiệu hóa.',
         ]);
 
         if ($user->id === Auth::id() && $data['status'] === 'blocked') {
             return back()->with('error', 'Bạn không thể tự khóa tài khoản của chính mình!');
         }
+
+        if ($user->is_head_admin) {
+            if ($data['role'] !== 'admin') {
+                return back()->with('error', 'Không thể thay đổi vai trò của Quản trị viên chính!');
+            }
+            if ($data['status'] === 'blocked') {
+                return back()->with('error', 'Không thể khóa tài khoản Quản trị viên chính!');
+            }
+        }
+
+        $this->releaseTrashedUniqueConflicts($data['email'], $data['code'] ?? null);
 
         $user->update($data);
 
@@ -136,6 +181,10 @@ class UserController extends Controller
 
     public function toggleStatus(User $user)
     {
+        if ($user->is_head_admin) {
+            return back()->with('error', 'Không thể khóa tài khoản Quản trị viên chính!');
+        }
+
         if ($user->id === Auth::id()) {
             return back()->with('error', 'Không thể tự khóa tài khoản đang đăng nhập!');
         }
@@ -152,6 +201,10 @@ class UserController extends Controller
 
     public function resetPassword(User $user)
     {
+        if ($user->is_head_admin && !Auth::user()->is_head_admin) {
+            return back()->with('error', 'Bạn không có quyền đặt lại mật khẩu của Quản trị viên chính!');
+        }
+
         $user->update([
             'password' => Hash::make('12345678'),
             'require_password_change' => true,
@@ -160,17 +213,138 @@ class UserController extends Controller
         return back()->with('success', "Đã đặt lại mật khẩu của {$user->name} về 12345678 (yêu cầu đổi mật khẩu khi đăng nhập).");
     }
 
+    // Xóa mềm tài khoản (bảo toàn toàn bộ lịch sử đề tài, tiến độ và điểm số liên quan)
     public function destroy(User $user)
     {
+        if ($user->is_head_admin) {
+            return back()->with('error', 'Không thể xóa tài khoản Quản trị viên chính!');
+        }
+
         if ($user->id === Auth::id()) {
             return back()->with('error', 'Không thể xóa tài khoản đang đăng nhập!');
         }
 
+        $name = $user->name;
         $user->delete();
-        return back()->with('success', 'Đã xóa tài khoản thành công.');
+
+        return back()->with('success', "Đã xóa mềm tài khoản {$name}. Dữ liệu đồ án/điểm số lịch sử vẫn được bảo toàn.");
     }
 
-    // Tải file mẫu nhập tài khoản
+    // Khôi phục tài khoản đã xóa mềm
+    public function restore($id)
+    {
+        $user = User::onlyTrashed()->findOrFail($id);
+
+        // Kiểm tra xem email hoặc mã số gốc đã bị tài khoản khác chiếm chỗ chưa
+        if (User::where('email', $user->email)->exists()) {
+            return back()->with('error', "Không thể khôi phục vì email [{$user->email}] đang được tài khoản khác sử dụng.");
+        }
+
+        if (!empty($user->code) && User::where('code', $user->code)->exists()) {
+            return back()->with('error', "Không thể khôi phục vì mã số [{$user->code}] đang được tài khoản khác sử dụng.");
+        }
+
+        $user->restore();
+
+        return back()->with('success', "Đã khôi phục tài khoản {$user->name} thành công!");
+    }
+// Thao tác hàng loạt: Khóa, Mở khóa, Xóa mềm, Khôi phục nhiều tài khoản cùng lúc
+    public function bulkAction(Request $request)
+    {
+        $request->validate([
+            'action' => 'required|in:activate,block,soft_delete,restore',
+            'user_ids' => 'required|array|min:1',
+            'user_ids.*' => 'integer',
+        ], [
+            'user_ids.required' => 'Vui lòng tick chọn ít nhất một tài khoản để thực hiện.',
+        ]);
+
+        $ids = collect($request->user_ids)
+            ->map(fn($id) => (int) $id)
+            ->reject(fn($id) => $id === (int) Auth::id()) // Không tự thao tác trên chính mình
+            ->unique()
+            ->values();
+
+        if ($ids->isEmpty()) {
+            return back()->with('error', 'Không có tài khoản hợp lệ nào được chọn (bạn không thể tự khóa/xóa chính mình).');
+        }
+
+        $action = $request->action;
+
+        if ($action === 'restore') {
+            $trashedUsers = User::onlyTrashed()->whereIn('id', $ids)->get();
+            $restored = 0;
+            $skipped = 0;
+
+            foreach ($trashedUsers as $u) {
+                $emailTaken = User::where('email', $u->email)->exists();
+                $codeTaken = !empty($u->code) && User::where('code', $u->code)->exists();
+
+                if ($emailTaken || $codeTaken) {
+                    $skipped++;
+                    continue;
+                }
+
+                $u->restore();
+                $restored++;
+            }
+
+            $msg = "Đã khôi phục thành công {$restored} tài khoản.";
+            if ($skipped > 0) {
+                $msg .= " Bỏ qua {$skipped} tài khoản do email hoặc mã số đã bị tài khoản khác sử dụng.";
+            }
+
+            return back()->with($restored > 0 ? 'success' : 'error', $msg);
+        }
+
+        // Các thao tác trên tài khoản chưa xóa mềm (tự động loại trừ Head Admin)
+        $targetQuery = User::whereIn('id', $ids)->where('is_head_admin', false);
+        $count = (clone $targetQuery)->count();
+
+        if ($count === 0) {
+            return back()->with('error', 'Không có tài khoản hợp lệ để thực hiện (Quản trị viên chính luôn được bảo vệ).');
+        }
+
+        if ($action === 'block') {
+            $targetQuery->update(['status' => 'blocked']);
+            return back()->with('success', "Đã vô hiệu hóa (khóa) thành công {$count} tài khoản được chọn.");
+        }
+
+        if ($action === 'activate') {
+            $targetQuery->update(['status' => 'active']);
+            return back()->with('success', "Đã mở khóa hoạt động cho {$count} tài khoản được chọn.");
+        }
+
+        if ($action === 'soft_delete') {
+            $usersToDelete = $targetQuery->get();
+            foreach ($usersToDelete as $u) {
+                $u->delete();
+            }
+            return back()->with('success', "Đã xóa mềm thành công {$count} tài khoản được chọn (dữ liệu lịch sử vẫn được bảo toàn).");
+        }
+
+        return back()->with('error', 'Hành động không hợp lệ.');
+    }
+    // Nếu từng có bản ghi đã xóa mềm trùng email/code thì đổi hậu tố để giải phóng cột UNIQUE trong MySQL
+    private function releaseTrashedUniqueConflicts(string $email, ?string $code): void
+    {
+        $trashedByEmail = User::onlyTrashed()->where('email', $email)->first();
+        if ($trashedByEmail) {
+            $trashedByEmail->update([
+                'email' => $trashedByEmail->email . '.deleted_' . $trashedByEmail->id . '_' . time(),
+            ]);
+        }
+
+        if (!empty($code)) {
+            $trashedByCode = User::onlyTrashed()->where('code', $code)->first();
+            if ($trashedByCode) {
+                $trashedByCode->update([
+                    'code' => Str::limit($trashedByCode->code, 15, '') . '_del_' . $trashedByCode->id,
+                ]);
+            }
+        }
+    }
+
     public function downloadTemplate()
     {
         $headers = [
@@ -191,7 +365,6 @@ class UserController extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
-    // Nhập hàng loạt từ file Excel (.xlsx) hoặc CSV (.csv)
     public function importExcel(Request $request)
     {
         $request->validate([
@@ -214,7 +387,7 @@ class UserController extends Controller
 
         array_shift($rows);
 
-        $rolesMap = Role::pluck('name', 'slug')->toArray();
+        $rolesMap = Role::where('is_active', true)->pluck('name', 'slug')->toArray();
         $deptsMap = Department::pluck('id', 'code')->toArray();
         $deptsNameMap = Department::pluck('name', 'code')->toArray();
         $majorsMap = Major::pluck('id', 'code')->toArray();
@@ -250,6 +423,8 @@ class UserController extends Controller
                 $errors[] = "Dòng {$lineNum}: Email ({$email}) hoặc mã ({$code}) đã tồn tại.";
                 continue;
             }
+
+            $this->releaseTrashedUniqueConflicts($email, $code ?: null);
 
             $roleSlug = match ($roleInput) {
                 'sv', 'sinhvien', 'sinh viên', 'student' => 'student',
@@ -301,7 +476,6 @@ class UserController extends Controller
         return back()->with($created > 0 ? 'success' : 'error', $message);
     }
 
-    // Xuất file Excel danh sách tài khoản & mật khẩu vừa nhập
     public function exportImported()
     {
         $accounts = session('imported_accounts', []);
@@ -339,7 +513,6 @@ class UserController extends Controller
         return response()->stream($callback, 200, $headers);
     }
 
-    // Xuất danh sách người dùng theo đúng bộ lọc hiện tại (Lớp, Chuyên ngành, Bộ môn, Vai trò...)
     public function exportUsers(Request $request)
     {
         $users = $this->buildFilterQuery($request)
@@ -371,17 +544,25 @@ class UserController extends Controller
 
             fputcsv($file, ['STT', 'Mã số', 'Họ và tên', 'Email đăng nhập', 'Số điện thoại', 'Vai trò', 'Bộ môn', 'Chuyên ngành', 'Lớp / Học vị', 'Trạng thái', 'Tình trạng mật khẩu']);
             foreach ($users as $idx => $u) {
+                $roleLabel = $u->is_head_admin
+                    ? 'Quản trị viên chính (Head Admin)'
+                    : ($u->roleInfo->name ?? $u->role);
+
+                $statusLabel = $u->trashed()
+                    ? 'Đã xóa mềm'
+                    : ($u->status === 'active' ? 'Hoạt động' : 'Đã khóa');
+
                 fputcsv($file, [
                     $idx + 1,
                     $u->code ?? '---',
                     ($u->academic_rank && !str_starts_with($u->name, $u->academic_rank) ? $u->academic_rank . ' ' : '') . $u->name,
                     $u->email,
                     $u->phone ?? '',
-                    $u->roleInfo->name ?? $u->role,
+                    $roleLabel,
                     $u->department->name ?? '',
                     $u->major->name ?? '',
                     $u->class_name ?? $u->academic_rank ?? '',
-                    $u->status === 'active' ? 'Hoạt động' : 'Đã khóa',
+                    $statusLabel,
                     $u->require_password_change ? 'Chưa đổi mật khẩu lần đầu' : 'Đã đổi mật khẩu',
                 ]);
             }

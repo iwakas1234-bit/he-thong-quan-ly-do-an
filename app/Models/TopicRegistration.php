@@ -62,4 +62,8 @@ class TopicRegistration extends Model
     {
         return $this->hasMany(ProjectGrade::class);
     }
+    public function leaveRequests()
+    {
+        return $this->hasMany(TopicLeaveRequest::class, 'topic_registration_id')->latest();
+    }
 }

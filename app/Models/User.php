@@ -3,12 +3,13 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
 class User extends Authenticatable
 {
-    use HasFactory, Notifiable;
+    use HasFactory, Notifiable, SoftDeletes;
 
     protected $fillable = [
         'code',
@@ -20,6 +21,7 @@ class User extends Authenticatable
         'google_id',
         'password',
         'role',
+        'is_head_admin',
         'department_id',
         'major_id',
         'status',
@@ -42,6 +44,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'require_password_change' => 'boolean',
+            'is_head_admin' => 'boolean',
         ];
     }
 
@@ -63,13 +66,17 @@ class User extends Authenticatable
     // Hàm kiểm tra xem user hiện tại có được phép dùng chức năng $permissionSlug không
     public function hasPermission(string $permissionSlug): bool
     {
-        // Luôn giữ quyền vào trang Phân quyền cho admin để tránh tự khóa chính mình
-        if ($this->role === 'admin' && $permissionSlug === 'admin.roles') {
-            return true;
+        // Duy nhất Head Admin mới được truy cập trang Quản lý Vai trò & Phân quyền
+        if ($permissionSlug === 'admin.roles') {
+            return (bool) $this->is_head_admin;
         }
 
         if (!isset(static::$rolePermissionsCache[$this->role])) {
-            $roleModel = Role::with('permissions')->where('slug', $this->role)->first();
+            $roleModel = Role::with('permissions')
+                ->where('slug', $this->role)
+                ->where('is_active', true) // Vai trò bị vô hiệu hóa sẽ mất hiệu lực quyền
+                ->first();
+
             static::$rolePermissionsCache[$this->role] = $roleModel
                 ? $roleModel->permissions->pluck('slug')->toArray()
                 : [];

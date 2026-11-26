@@ -3,13 +3,17 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Role extends Model
 {
-    protected $fillable = ['slug', 'name', 'description', 'is_system'];
+    use SoftDeletes;
+
+    protected $fillable = ['slug', 'name', 'description', 'is_system', 'is_active'];
 
     protected $casts = [
         'is_system' => 'boolean',
+        'is_active' => 'boolean',
     ];
 
     public function permissions()
